@@ -1,0 +1,85 @@
+name: Build
+
+on:
+  push:
+    branches:
+      - main
+  schedule:
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    name: Resolve versions and variants
+    runs-on: ubuntu-slim
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.matrix.outputs.value }}
+      uv_version: ${{ steps.uv-release.outputs.value }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # The supported Python versions and their Linux variants come from the
+      # official image's own metadata, so new releases and end-of-life
+      # versions are picked up without touching this workflow. See
+      # .github/python-matrix.jq for how variants map to tags.
+      - name: Resolve Python versions and variants
+        id: matrix
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          versions=$(gh api repos/docker-library/python/contents/versions.json --jq .content | base64 -d)
+          matrix=$(jq -c -f .github/python-matrix.jq <<<"$versions")
+          if [ "$(jq '.include | length' <<<"$matrix")" -eq 0 ]; then
+            echo "::error::no Python versions resolved from versions.json" >&2
+            exit 1
+          fi
+          jq -r '.include[] | "\(.source): \(.tags)"' <<<"$matrix"
+          echo "value=$matrix" >> "$GITHUB_OUTPUT"
+
+      # Resolved once here and passed to every image, so all versions,
+      # variants and architectures bundle the exact same uv release.
+      - name: Resolve uv release
+        id: uv-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api repos/astral-sh/uv/releases/latest --jq .tag_name)
+          if [ -z "$tag" ]; then
+            echo "::error::failed to resolve uv release tag" >&2
+            exit 1
+          fi
+          echo "value=$tag" >> "$GITHUB_OUTPUT"
+
+  image:
+    name: ${{ matrix.source }}
+    needs: resolve
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.resolve.outputs.matrix) }}
+    # Kept on the long-established workspace-relative form until GitHub's newer
+    # "$/" self-repository syntax is verified for reusable workflows here.
+    uses: ./.github/workflows/image.yaml # zizmor: ignore[self-repository]
+    with:
+      source: ${{ matrix.source }}
+      version: ${{ matrix.version }}
+      libc: ${{ matrix.libc }}
+      tags: ${{ matrix.tags }}
+      uv-tags: ${{ matrix.uv_tags }}
+      uv-version: ${{ needs.resolve.outputs.uv_version }}
+    secrets:
+      HUB_USERNAME: ${{ secrets.HUB_USERNAME }}
+      HUB_TOKEN: ${{ secrets.HUB_TOKEN }}
+      QUAY_USERNAME: ${{ secrets.QUAY_USERNAME }}
+      QUAY_TOKEN: ${{ secrets.QUAY_TOKEN }}

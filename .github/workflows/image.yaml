@@ -1,0 +1,370 @@
+name: Image
+
+on:
+  workflow_call:
+    inputs:
+      source:
+        description: 'Upstream python image tag to build from (e.g. 3.14.10-slim-trixie)'
+        type: string
+        required: true
+      version:
+        description: 'Full Python version (e.g. 3.14.10)'
+        type: string
+        required: true
+      libc:
+        description: 'C library of the upstream variant: gnu (Debian) or musl (Alpine)'
+        type: string
+        required: true
+      tags:
+        description: 'Space-separated tags for the python image'
+        type: string
+        required: true
+      uv-tags:
+        description: 'Space-separated tags for the uv image'
+        type: string
+        required: true
+      uv-version:
+        description: 'uv release to bundle (e.g. 0.13.10)'
+        type: string
+        required: true
+    secrets:
+      HUB_USERNAME:
+        required: true
+      HUB_TOKEN:
+        required: true
+      QUAY_USERNAME:
+        required: true
+      QUAY_TOKEN:
+        required: true
+
+env:
+  REPOSITORY: python
+
+jobs:
+  resolve-platforms:
+    name: Resolve platforms
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      base_matrix: ${{ steps.platforms.outputs.base_matrix }}
+      uv_matrix: ${{ steps.platforms.outputs.uv_matrix }}
+    steps:
+      # python:<source>'s published platforms differ between variants (Debian
+      # ships linux/arm/v5, Alpine ships linux/arm/v6) and could shift over
+      # time, so the matrix is resolved from the upstream manifest instead of
+      # hardcoded. The uv matrix keeps only platforms uv publishes a binary
+      # for with the variant's C library: glibc has no linux/arm/v5 or
+      # linux/arm/v6 build, musl has no linux/ppc64le or linux/s390x build.
+      - name: Resolve platforms
+        id: platforms
+        env:
+          SOURCE: ${{ inputs.source }}
+          LIBC: ${{ inputs.libc }}
+        run: |
+          set -euo pipefail
+          known='[
+            {"platform":"linux/amd64",   "runner":"ubuntu-latest",    "qemu":false, "arch":"amd64",   "variant":null},
+            {"platform":"linux/arm64",   "runner":"ubuntu-24.04-arm", "qemu":false, "arch":"arm64",   "variant":"v8"},
+            {"platform":"linux/arm/v7",  "runner":"ubuntu-24.04-arm", "qemu":true,  "arch":"arm",     "variant":"v7"},
+            {"platform":"linux/arm/v6",  "runner":"ubuntu-24.04-arm", "qemu":true,  "arch":"arm",     "variant":"v6"},
+            {"platform":"linux/arm/v5",  "runner":"ubuntu-24.04-arm", "qemu":true,  "arch":"arm",     "variant":"v5"},
+            {"platform":"linux/386",     "runner":"ubuntu-latest",    "qemu":true,  "arch":"386",     "variant":null},
+            {"platform":"linux/ppc64le", "runner":"ubuntu-latest",    "qemu":true,  "arch":"ppc64le", "variant":null},
+            {"platform":"linux/riscv64", "runner":"ubuntu-latest",    "qemu":true,  "arch":"riscv64", "variant":null},
+            {"platform":"linux/s390x",   "runner":"ubuntu-latest",    "qemu":true,  "arch":"s390x",   "variant":null}
+          ]'
+          case "$LIBC" in
+            gnu)  uv_supported='["linux/amd64","linux/arm64","linux/arm/v7","linux/386","linux/ppc64le","linux/riscv64","linux/s390x"]' ;;
+            musl) uv_supported='["linux/amd64","linux/arm64","linux/arm/v7","linux/arm/v6","linux/386","linux/riscv64"]' ;;
+            *) echo "::error::unknown libc: $LIBC" >&2; exit 1 ;;
+          esac
+
+          available=$(docker buildx imagetools inspect "python:${SOURCE}" --raw \
+            | jq -c '[.manifests[].platform | select(.os == "linux")
+                | {arch: .architecture, variant: (.variant // (if .architecture == "arm64" then "v8" else null end))}]')
+
+          base=$(jq -nc --argjson known "$known" --argjson avail "$available" \
+            '{include: [$known[] | select(. as $k | $avail | any(.arch == $k.arch and .variant == $k.variant)) | {platform, runner, qemu}]}')
+          uv=$(jq -c --argjson supported "$uv_supported" \
+            '.include |= map(select(.platform as $p | $supported | index($p)))' <<<"$base")
+
+          if [ "$(jq '.include | length' <<<"$base")" -eq 0 ]; then
+            echo "::error::no known linux platforms published for python:${SOURCE}" >&2
+            exit 1
+          fi
+          echo "base: $(jq -c '[.include[].platform]' <<<"$base")"
+          echo "uv:   $(jq -c '[.include[].platform]' <<<"$uv")"
+          echo "base_matrix=$base" >> "$GITHUB_OUTPUT"
+          echo "uv_matrix=$uv" >> "$GITHUB_OUTPUT"
+
+  build-base:
+    name: Build python (${{ matrix.platform }})
+    needs: resolve-platforms
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.resolve-platforms.outputs.base_matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up QEMU
+        if: matrix.qemu
+        uses: docker/setup-qemu-action@v4
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          build-args: |
+            PYTHON_TAG=${{ inputs.source }}
+            VERSION=${{ inputs.version }}
+          outputs: type=image,name=ghcr.io/its-me/${{ env.REPOSITORY }},push-by-digest=true,name-canonical=true,push=true
+
+      - name: Prepare
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          echo "PLATFORM_PAIR=${PLATFORM//\//-}" >> $GITHUB_ENV
+
+      - name: Export digest
+        run: |
+          mkdir -p /tmp/digests
+          touch "/tmp/digests/${DIGEST#sha256:}"
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+
+      # Every image of the calling run shares one artifact namespace, so the
+      # names carry the source tag to keep the images' digests apart.
+      - name: Upload digest
+        uses: actions/upload-artifact@v7
+        with:
+          name: base-digest-${{ inputs.source }}-${{ env.PLATFORM_PAIR }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  assemble-base:
+    name: Assemble python in GHCR
+    needs: build-base
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Download digests
+        uses: actions/download-artifact@v8
+        with:
+          path: /tmp/digests
+          pattern: base-digest-${{ inputs.source }}-*
+          merge-multiple: true
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Create manifest
+        env:
+          TAGS: ${{ inputs.tags }}
+        run: |
+          for tag in $TAGS; do
+            docker buildx imagetools create \
+              --tag ghcr.io/its-me/$REPOSITORY:$tag \
+              $(printf "ghcr.io/its-me/$REPOSITORY@sha256:%s " $(ls /tmp/digests))
+          done
+
+  push-base-hub:
+    name: Deploy python to Docker Hub
+    needs: assemble-base
+    runs-on: ubuntu-slim
+    permissions:
+      packages: read
+    steps:
+      - uses: its-me/action.image.mirror@v1
+        with:
+          source: ghcr.io/its-me/${{ env.REPOSITORY }}
+          source-username: ${{ github.actor }}
+          source-password: ${{ secrets.GITHUB_TOKEN }}
+          destination: ${{ secrets.HUB_USERNAME }}/${{ env.REPOSITORY }}
+          destination-username: ${{ secrets.HUB_USERNAME }}
+          destination-password: ${{ secrets.HUB_TOKEN }}
+          tags: ${{ inputs.tags }}
+
+  push-base-quay:
+    name: Deploy python to Quay.io
+    needs: assemble-base
+    runs-on: ubuntu-slim
+    permissions:
+      packages: read
+    steps:
+      - name: Resolve Quay namespace
+        id: namespace
+        env:
+          QUAY_NAMESPACE: ${{ secrets.QUAY_USERNAME }}
+        run: echo "value=${QUAY_NAMESPACE%%+*}" >> "$GITHUB_OUTPUT"
+
+      - uses: its-me/action.image.mirror@v1
+        with:
+          source: ghcr.io/its-me/${{ env.REPOSITORY }}
+          source-username: ${{ github.actor }}
+          source-password: ${{ secrets.GITHUB_TOKEN }}
+          destination: quay.io/${{ steps.namespace.outputs.value }}/${{ env.REPOSITORY }}
+          destination-username: ${{ secrets.QUAY_USERNAME }}
+          destination-password: ${{ secrets.QUAY_TOKEN }}
+          tags: ${{ inputs.tags }}
+
+  build-uv:
+    name: Build uv (${{ matrix.platform }})
+    needs: [resolve-platforms, assemble-base]
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.resolve-platforms.outputs.uv_matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up QEMU
+        if: matrix.qemu
+        uses: docker/setup-qemu-action@v4
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Every source tag is also one of the python image's own tags (e.g.
+      # 3.14.10-slim-trixie), so the uv image builds on exactly the python
+      # image assembled above.
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile.uv
+          platforms: ${{ matrix.platform }}
+          build-args: |
+            BASE_TAG=${{ inputs.source }}
+            VERSION=${{ inputs.version }}
+            UV_VERSION=${{ inputs.uv-version }}
+          outputs: type=image,name=ghcr.io/its-me/${{ env.REPOSITORY }},push-by-digest=true,name-canonical=true,push=true
+
+      - name: Prepare
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          echo "PLATFORM_PAIR=${PLATFORM//\//-}" >> $GITHUB_ENV
+
+      - name: Export digest
+        run: |
+          mkdir -p /tmp/digests
+          touch "/tmp/digests/${DIGEST#sha256:}"
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v7
+        with:
+          name: uv-digest-${{ inputs.source }}-${{ env.PLATFORM_PAIR }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  assemble-uv:
+    name: Assemble uv in GHCR
+    needs: build-uv
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Download digests
+        uses: actions/download-artifact@v8
+        with:
+          path: /tmp/digests
+          pattern: uv-digest-${{ inputs.source }}-*
+          merge-multiple: true
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Create manifest
+        env:
+          TAGS: ${{ inputs.uv-tags }}
+        run: |
+          for tag in $TAGS; do
+            docker buildx imagetools create \
+              --tag ghcr.io/its-me/$REPOSITORY:$tag \
+              $(printf "ghcr.io/its-me/$REPOSITORY@sha256:%s " $(ls /tmp/digests))
+          done
+
+  push-uv-hub:
+    name: Deploy uv to Docker Hub
+    needs: assemble-uv
+    runs-on: ubuntu-slim
+    permissions:
+      packages: read
+    steps:
+      - uses: its-me/action.image.mirror@v1
+        with:
+          source: ghcr.io/its-me/${{ env.REPOSITORY }}
+          source-username: ${{ github.actor }}
+          source-password: ${{ secrets.GITHUB_TOKEN }}
+          destination: ${{ secrets.HUB_USERNAME }}/${{ env.REPOSITORY }}
+          destination-username: ${{ secrets.HUB_USERNAME }}
+          destination-password: ${{ secrets.HUB_TOKEN }}
+          tags: ${{ inputs.uv-tags }}
+
+  push-uv-quay:
+    name: Deploy uv to Quay.io
+    needs: assemble-uv
+    runs-on: ubuntu-slim
+    permissions:
+      packages: read
+    steps:
+      - name: Resolve Quay namespace
+        id: namespace
+        env:
+          QUAY_NAMESPACE: ${{ secrets.QUAY_USERNAME }}
+        run: echo "value=${QUAY_NAMESPACE%%+*}" >> "$GITHUB_OUTPUT"
+
+      - uses: its-me/action.image.mirror@v1
+        with:
+          source: ghcr.io/its-me/${{ env.REPOSITORY }}
+          source-username: ${{ github.actor }}
+          source-password: ${{ secrets.GITHUB_TOKEN }}
+          destination: quay.io/${{ steps.namespace.outputs.value }}/${{ env.REPOSITORY }}
+          destination-username: ${{ secrets.QUAY_USERNAME }}
+          destination-password: ${{ secrets.QUAY_TOKEN }}
+          tags: ${{ inputs.uv-tags }}

@@ -1,0 +1,41 @@
+# Stable X.Y versions only: skips "-rc" pre-releases.
+[to_entries[] | select(.key | test("^[0-9]+\\.[0-9]+$"))] as $versions
+| ($versions | map(.key) | sort_by(split(".") | map(tonumber)) | last) as $top
+| {include: [
+    $versions[]
+    | .key as $minor
+    | .value.version as $full
+    | .value.variants as $variants
+    # Debian variants (trixie, slim-trixie, bookworm, ...): no digits, no "windows/".
+    | ($variants | map(select(test("^(slim-)?[a-z]+$")))) as $debian
+    | ($debian | map(select(startswith("slim-") | not)) | first) as $default
+    | (
+        [ $debian[] | {
+            variant: .,
+            libc: "gnu",
+            suffixes: (
+              if . == $default then ["", "-" + .]
+              elif . == "slim-" + $default then ["-slim", "-" + .]
+              else ["-" + .] end)
+          } ]
+        # A single alpine variant built from the floating "-alpine" tag, so it
+        # always follows the latest Alpine release, and never tagged with the
+        # Alpine version itself.
+        + (if any($variants[]; startswith("alpine")) then
+            [{variant: "alpine", libc: "musl", suffixes: ["-alpine"]}]
+          else [] end)
+      )[]
+    | . as $v
+    | ([$full, $minor] + (if $minor == $top then [$minor | split(".")[0]] else [] end)) as $prefixes
+    | (
+        [ $prefixes[] as $p | $v.suffixes[] | $p + . ]
+        + (if $minor == $top then [ $v.suffixes[] | if . == "" then "latest" else ltrimstr("-") end ] else [] end)
+      ) as $tags
+    | {
+        source: ($full + "-" + $v.variant),
+        version: $full,
+        libc: $v.libc,
+        tags: ($tags | join(" ")),
+        uv_tags: ($tags | map(if . == "latest" then "uv" else . + "-uv" end) | join(" "))
+      }
+  ]}

@@ -1,0 +1,64 @@
+# syntax=docker/dockerfile:1
+ARG BASE_TAG=latest
+FROM ghcr.io/its-me/python:${BASE_TAG}
+
+ARG BASE_TAG
+ARG VERSION
+ARG UV_VERSION
+ARG TARGETARCH
+ARG TARGETVARIANT
+LABEL org.opencontainers.image.version=$VERSION
+LABEL org.opencontainers.image.source=https://github.com/its-me/image.python
+LABEL org.opencontainers.image.title="python-uv"
+LABEL org.opencontainers.image.description="Extends the python image with uv, installed from the official prebuilt release binary"
+LABEL org.opencontainers.image.licenses="MIT"
+LABEL org.opencontainers.image.authors="Sergey Kanafyev <sergeykanafyev@gmail.com>"
+LABEL org.opencontainers.image.base.name="ghcr.io/its-me/python:${BASE_TAG}"
+
+# uv publishes prebuilt glibc and musl binaries for every platform built here
+# (the workflow drops linux/arm/v5 for glibc and linux/ppc64le/linux/s390x for
+# musl, which uv doesn't publish). The download uses the image's own Python, so
+# no curl has to be installed and removed again, and the archive is verified
+# against the .sha256 file published next to it.
+RUN <<'EOF'
+set -eu
+if [ -f /etc/alpine-release ]; then libc=musl; else libc=gnu; fi
+case "${TARGETARCH}-${TARGETVARIANT}-${libc}" in
+    amd64--gnu)    asset=x86_64-unknown-linux-gnu ;;
+    amd64--musl)   asset=x86_64-unknown-linux-musl ;;
+    arm64-*-gnu)   asset=aarch64-unknown-linux-gnu ;;
+    arm64-*-musl)  asset=aarch64-unknown-linux-musl ;;
+    arm-v7-gnu)    asset=armv7-unknown-linux-gnueabihf ;;
+    arm-v7-musl)   asset=armv7-unknown-linux-musleabihf ;;
+    arm-v6-musl)   asset=arm-unknown-linux-musleabihf ;;
+    386--gnu)      asset=i686-unknown-linux-gnu ;;
+    386--musl)     asset=i686-unknown-linux-musl ;;
+    ppc64le--gnu)  asset=powerpc64le-unknown-linux-gnu ;;
+    riscv64--gnu)  asset=riscv64gc-unknown-linux-gnu ;;
+    riscv64--musl) asset=riscv64gc-unknown-linux-musl ;;
+    s390x--gnu)    asset=s390x-unknown-linux-gnu ;;
+    *) echo "unsupported platform: TARGETARCH=$TARGETARCH TARGETVARIANT=$TARGETVARIANT libc=$libc" >&2; exit 1 ;;
+esac
+python3 - "$UV_VERSION" "$asset" <<'PY'
+import hashlib, io, sys, tarfile, urllib.request
+
+version, asset = sys.argv[1:]
+base = f"https://github.com/astral-sh/uv/releases/download/{version}/uv-{asset}.tar.gz"
+data = urllib.request.urlopen(base).read()
+expected = urllib.request.urlopen(base + ".sha256").read().split()[0].decode()
+actual = hashlib.sha256(data).hexdigest()
+if actual != expected:
+    sys.exit(f"checksum mismatch for uv-{asset}.tar.gz: expected {expected}, got {actual}")
+with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+    for name in ("uv", "uvx"):
+        member = tar.getmember(f"uv-{asset}/{name}")
+        src = tar.extractfile(member)
+        with open(f"/usr/local/bin/{name}", "wb") as dst:
+            dst.write(src.read())
+PY
+chmod 0755 /usr/local/bin/uv /usr/local/bin/uvx
+EOF
+
+RUN uv --version
+
+CMD ["uv"]
