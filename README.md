@@ -5,7 +5,7 @@ Python container images built on the [official `python` images](https://hub.dock
 ## Workflow
 
 - A single workflow (`.github/workflows/build.yaml`) runs daily, on pushes to `main`, and on manual dispatch, and rebuilds and republishes every image
-- The Python versions and variants to build are read at run time from the official image's own metadata ([docker-library/python `versions.json`](https://github.com/docker-library/python/blob/master/versions.json)), so new Python releases are picked up and end-of-life ones dropped automatically; pre-releases (`-rc`) are skipped. `.github/python-matrix.jq` turns that file into the list of images and their tags
+- The Python versions and variants to build are read at run time from the official image's own metadata ([docker-library/python `versions.json`](https://github.com/docker-library/python/blob/master/versions.json)), so new Python releases are picked up and end-of-life ones dropped automatically; pre-releases (`-rc`) are built too, while upstream publishes them. `.github/python-matrix.jq` turns that file into the list of images and their tags
 - Each image is built by the reusable `.github/workflows/image.yaml`: Python image first, then the uv image on top of it, each matrix-built per platform, pushed by digest to GHCR, assembled into a multi-arch manifest, then copied to Docker Hub and Quay.io
 - The build matrix for each image is resolved from `python:<version>-<variant>`'s upstream manifest at run time rather than hardcoded — see [Platforms](#platforms)
 - The uv release is resolved once per run, so every image bundles the same uv version
@@ -51,6 +51,7 @@ Tags follow the official `python` image's naming, without the Windows tags and w
 | `<version>-bookworm` | `3.14-bookworm` | Debian bookworm |
 | `<version>-slim-bookworm` | `3.14-slim-bookworm` | Slim Debian bookworm |
 | `<version>-alpine` | `3.14-alpine` | Latest Alpine |
+| `<pre-release>`, `<pre-release>-<variant>` | `3.16.0a2`, `3.16-rc`, `3.16-rc-slim`, `3.16-rc-alpine` | Python pre-release (alpha/beta/rc), in the variants upstream publishes for it; never `latest` or a major-version tag |
 | `latest`, `trixie`, `slim`, `slim-trixie`, `bookworm`, `slim-bookworm`, `alpine` | | Newest Python release in that variant |
 | `<any of the above>-uv` (`latest` → `uv`) | `3.14-slim-uv`, `alpine-uv`, `uv` | The matching uv image |
 

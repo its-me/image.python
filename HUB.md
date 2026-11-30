@@ -44,6 +44,7 @@ Tags follow the official `python` image's naming, without the Windows tags and w
 | `<version>-bookworm` | `3.14-bookworm` | Debian bookworm |
 | `<version>-slim-bookworm` | `3.14-slim-bookworm` | Slim Debian bookworm |
 | `<version>-alpine` | `3.14-alpine` | Latest Alpine |
+| `<pre-release>`, `<pre-release>-<variant>` | `3.16.0a2`, `3.16-rc`, `3.16-rc-slim`, `3.16-rc-alpine` | Python pre-release (alpha/beta/rc), in the variants upstream publishes for it; never `latest` or a major-version tag |
 | `latest`, `trixie`, `slim`, `slim-trixie`, `bookworm`, `slim-bookworm`, `alpine` | | Newest Python release in that variant |
 | `<any of the above>-uv` (`latest` → `uv`) | `3.14-slim-uv`, `alpine-uv`, `uv` | The matching uv image |
 

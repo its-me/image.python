@@ -1,6 +1,8 @@
-# Stable X.Y versions only: skips "-rc" pre-releases.
-[to_entries[] | select(.key | test("^[0-9]+\\.[0-9]+$"))] as $versions
-| ($versions | map(.key) | sort_by(split(".") | map(tonumber)) | last) as $top
+# Stable X.Y versions plus "X.Y-rc" pre-releases. Pre-releases are tagged like
+# the official image (e.g. "3.16.0a2", "3.16-rc-slim") and never get the
+# floating "latest"/variant/major tags, which always track the newest stable.
+[to_entries[] | select(.key | test("^[0-9]+\\.[0-9]+(-rc)?$"))] as $versions
+| ($versions | map(.key | select(test("^[0-9]+\\.[0-9]+$"))) | sort_by(split(".") | map(tonumber)) | last) as $top
 | {include: [
     $versions[]
     | .key as $minor
