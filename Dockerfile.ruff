@@ -38,6 +38,13 @@ case "${TARGETARCH}-${TARGETVARIANT}-${libc}" in
     s390x--gnu)    asset=s390x-unknown-linux-gnu ;;
     *) echo "unsupported platform: TARGETARCH=$TARGETARCH TARGETVARIANT=$TARGETVARIANT libc=$libc" >&2; exit 1 ;;
 esac
+# ruff's riscv64 glibc binary is dynamically linked against libatomic.so.1,
+# which the slim Debian variants don't ship (the full ones already have it).
+if [ "$asset" = riscv64gc-unknown-linux-gnu ] && [ ! -e /usr/lib/riscv64-linux-gnu/libatomic.so.1 ]; then
+    apt-get update
+    apt-get install -y --no-install-recommends libatomic1
+    rm -rf /var/lib/apt/lists/*
+fi
 python3 - "$RUFF_VERSION" "$asset" <<'PY'
 import hashlib, io, sys, tarfile, urllib.request
 
