@@ -33,12 +33,16 @@
         [ $prefixes[] as $p | $v.suffixes[] | $p + . ]
         + (if $minor == $top then [ $v.suffixes[] | if . == "" then "latest" else ltrimstr("-") end ] else [] end)
       ) as $tags
+    | ($full + "-" + $v.variant) as $source
+    # Each image also gets one date-stamped tag on its most specific name
+    # (e.g. "3.14.10-slim-trixie-261205", "3.14.10-slim-trixie-uv-261205");
+    # $date (YYMMDD) is passed in with --arg, once per run.
     | {
-        source: ($full + "-" + $v.variant),
+        source: $source,
         version: $full,
         libc: $v.libc,
-        tags: ($tags | join(" ")),
-        uv_tags: ($tags | map(if . == "latest" then "uv" else . + "-uv" end) | join(" ")),
-        ruff_tags: ($tags | map(if . == "latest" then "ruff" else . + "-ruff" end) | join(" "))
+        tags: ($tags + [$source + "-" + $date] | join(" ")),
+        uv_tags: ($tags | map(if . == "latest" then "uv" else . + "-uv" end) + [$source + "-uv-" + $date] | join(" ")),
+        ruff_tags: ($tags | map(if . == "latest" then "ruff" else . + "-ruff" end) + [$source + "-ruff-" + $date] | join(" "))
       }
   ]}

@@ -38,7 +38,7 @@ jobs:
         run: |
           set -euo pipefail
           versions=$(gh api repos/docker-library/python/contents/versions.json --jq .content | base64 -d)
-          matrix=$(jq -c -f .github/python-matrix.jq <<<"$versions")
+          matrix=$(jq -c --arg date "$(date -u +%y%m%d)" -f .github/python-matrix.jq <<<"$versions")
           if [ "$(jq '.include | length' <<<"$matrix")" -eq 0 ]; then
             echo "::error::no Python versions resolved from versions.json" >&2
             exit 1

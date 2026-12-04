@@ -65,6 +65,7 @@ Tags follow the official `python` image's naming, without the Windows tags and w
 | `latest`, `trixie`, `slim`, `slim-trixie`, `bookworm`, `slim-bookworm`, `alpine` | | Newest Python release in that variant |
 | `<any of the above>-uv` (`latest` → `uv`) | `3.14-slim-uv`, `alpine-uv`, `uv` | The matching uv image |
 | `<any of the above>-ruff` (`latest` → `ruff`) | `3.14-slim-ruff`, `alpine-ruff`, `ruff` | The matching ruff image |
+| `<full version>-<variant>-YYMMDD`, `…-uv-YYMMDD`, `…-ruff-YYMMDD` | `3.14.10-slim-trixie-261205`, `3.14.10-alpine-uv-261205` | Date-stamped image from that day's build, one per image on its most specific name |
 
 `<version>` is the full Python version (`3.14.10`), its minor version (`3.14`), and, for the newest Python release only, its major version (`3`).
 
