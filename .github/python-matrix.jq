@@ -38,6 +38,7 @@
         version: $full,
         libc: $v.libc,
         tags: ($tags | join(" ")),
-        uv_tags: ($tags | map(if . == "latest" then "uv" else . + "-uv" end) | join(" "))
+        uv_tags: ($tags | map(if . == "latest" then "uv" else . + "-uv" end) | join(" ")),
+        ruff_tags: ($tags | map(if . == "latest" then "ruff" else . + "-ruff" end) | join(" "))
       }
   ]}

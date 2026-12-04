@@ -21,6 +21,7 @@ jobs:
     outputs:
       matrix: ${{ steps.matrix.outputs.value }}
       uv_version: ${{ steps.uv-release.outputs.value }}
+      ruff_version: ${{ steps.ruff-release.outputs.value }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -59,6 +60,20 @@ jobs:
           fi
           echo "value=$tag" >> "$GITHUB_OUTPUT"
 
+      # Resolved once here and passed to every image, so all versions,
+      # variants and architectures bundle the exact same ruff release.
+      - name: Resolve ruff release
+        id: ruff-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api repos/astral-sh/ruff/releases/latest --jq .tag_name)
+          if [ -z "$tag" ]; then
+            echo "::error::failed to resolve ruff release tag" >&2
+            exit 1
+          fi
+          echo "value=$tag" >> "$GITHUB_OUTPUT"
+
   image:
     name: ${{ matrix.source }}
     needs: resolve
@@ -78,6 +93,8 @@ jobs:
       tags: ${{ matrix.tags }}
       uv-tags: ${{ matrix.uv_tags }}
       uv-version: ${{ needs.resolve.outputs.uv_version }}
+      ruff-tags: ${{ matrix.ruff_tags }}
+      ruff-version: ${{ needs.resolve.outputs.ruff_version }}
     secrets:
       HUB_USERNAME: ${{ secrets.HUB_USERNAME }}
       HUB_TOKEN: ${{ secrets.HUB_TOKEN }}

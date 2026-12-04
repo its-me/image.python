@@ -27,6 +27,14 @@ on:
         description: 'uv release to bundle (e.g. 0.13.10)'
         type: string
         required: true
+      ruff-tags:
+        description: 'Space-separated tags for the ruff image'
+        type: string
+        required: true
+      ruff-version:
+        description: 'ruff release to bundle (e.g. 0.17.6)'
+        type: string
+        required: true
     secrets:
       HUB_USERNAME:
         required: true
@@ -49,6 +57,7 @@ jobs:
     outputs:
       base_matrix: ${{ steps.platforms.outputs.base_matrix }}
       uv_matrix: ${{ steps.platforms.outputs.uv_matrix }}
+      ruff_matrix: ${{ steps.platforms.outputs.ruff_matrix }}
     steps:
       # python:<source>'s published platforms differ between variants (Debian
       # ships linux/arm/v5, Alpine ships linux/arm/v6) and could shift over
@@ -56,6 +65,8 @@ jobs:
       # hardcoded. The uv matrix keeps only platforms uv publishes a binary
       # for with the variant's C library: glibc has no linux/arm/v5 or
       # linux/arm/v6 build, musl has no linux/ppc64le or linux/s390x build.
+      # The ruff matrix does the same for ruff, whose musl builds also lack
+      # linux/riscv64.
       - name: Resolve platforms
         id: platforms
         env:
@@ -75,8 +86,10 @@ jobs:
             {"platform":"linux/s390x",   "runner":"ubuntu-latest",    "qemu":true,  "arch":"s390x",   "variant":null}
           ]'
           case "$LIBC" in
-            gnu)  uv_supported='["linux/amd64","linux/arm64","linux/arm/v7","linux/386","linux/ppc64le","linux/riscv64","linux/s390x"]' ;;
-            musl) uv_supported='["linux/amd64","linux/arm64","linux/arm/v7","linux/arm/v6","linux/386","linux/riscv64"]' ;;
+            gnu)  uv_supported='["linux/amd64","linux/arm64","linux/arm/v7","linux/386","linux/ppc64le","linux/riscv64","linux/s390x"]'
+                  ruff_supported=$uv_supported ;;
+            musl) uv_supported='["linux/amd64","linux/arm64","linux/arm/v7","linux/arm/v6","linux/386","linux/riscv64"]'
+                  ruff_supported='["linux/amd64","linux/arm64","linux/arm/v7","linux/arm/v6","linux/386"]' ;;
             *) echo "::error::unknown libc: $LIBC" >&2; exit 1 ;;
           esac
 
@@ -88,6 +101,8 @@ jobs:
             '{include: [$known[] | select(. as $k | $avail | any(.arch == $k.arch and .variant == $k.variant)) | {platform, runner, qemu}]}')
           uv=$(jq -c --argjson supported "$uv_supported" \
             '.include |= map(select(.platform as $p | $supported | index($p)))' <<<"$base")
+          ruff=$(jq -c --argjson supported "$ruff_supported" \
+            '.include |= map(select(.platform as $p | $supported | index($p)))' <<<"$base")
 
           if [ "$(jq '.include | length' <<<"$base")" -eq 0 ]; then
             echo "::error::no known linux platforms published for python:${SOURCE}" >&2
@@ -95,8 +110,10 @@ jobs:
           fi
           echo "base: $(jq -c '[.include[].platform]' <<<"$base")"
           echo "uv:   $(jq -c '[.include[].platform]' <<<"$uv")"
+          echo "ruff: $(jq -c '[.include[].platform]' <<<"$ruff")"
           echo "base_matrix=$base" >> "$GITHUB_OUTPUT"
           echo "uv_matrix=$uv" >> "$GITHUB_OUTPUT"
+          echo "ruff_matrix=$ruff" >> "$GITHUB_OUTPUT"
 
   build-base:
     name: Build python (${{ matrix.platform }})
@@ -368,3 +385,140 @@ jobs:
           destination-username: ${{ secrets.QUAY_USERNAME }}
           destination-password: ${{ secrets.QUAY_TOKEN }}
           tags: ${{ inputs.uv-tags }}
+
+  build-ruff:
+    name: Build ruff (${{ matrix.platform }})
+    needs: [resolve-platforms, assemble-base]
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.resolve-platforms.outputs.ruff_matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up QEMU
+        if: matrix.qemu
+        uses: docker/setup-qemu-action@v4
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Every source tag is also one of the python image's own tags (e.g.
+      # 3.14.10-slim-trixie), so the ruff image builds on exactly the python
+      # image assembled above.
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile.ruff
+          platforms: ${{ matrix.platform }}
+          build-args: |
+            BASE_TAG=${{ inputs.source }}
+            VERSION=${{ inputs.version }}
+            RUFF_VERSION=${{ inputs.ruff-version }}
+          outputs: type=image,name=ghcr.io/its-me/${{ env.REPOSITORY }},push-by-digest=true,name-canonical=true,push=true
+
+      - name: Prepare
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          echo "PLATFORM_PAIR=${PLATFORM//\//-}" >> $GITHUB_ENV
+
+      - name: Export digest
+        run: |
+          mkdir -p /tmp/digests
+          touch "/tmp/digests/${DIGEST#sha256:}"
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v7
+        with:
+          name: ruff-digest-${{ inputs.source }}-${{ env.PLATFORM_PAIR }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  assemble-ruff:
+    name: Assemble ruff in GHCR
+    needs: build-ruff
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Download digests
+        uses: actions/download-artifact@v8
+        with:
+          path: /tmp/digests
+          pattern: ruff-digest-${{ inputs.source }}-*
+          merge-multiple: true
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Create manifest
+        env:
+          TAGS: ${{ inputs.ruff-tags }}
+        run: |
+          for tag in $TAGS; do
+            docker buildx imagetools create \
+              --tag ghcr.io/its-me/$REPOSITORY:$tag \
+              $(printf "ghcr.io/its-me/$REPOSITORY@sha256:%s " $(ls /tmp/digests))
+          done
+
+  push-ruff-hub:
+    name: Deploy ruff to Docker Hub
+    needs: assemble-ruff
+    runs-on: ubuntu-slim
+    permissions:
+      packages: read
+    steps:
+      - uses: its-me/action.image.mirror@v1
+        with:
+          source: ghcr.io/its-me/${{ env.REPOSITORY }}
+          source-username: ${{ github.actor }}
+          source-password: ${{ secrets.GITHUB_TOKEN }}
+          destination: ${{ secrets.HUB_USERNAME }}/${{ env.REPOSITORY }}
+          destination-username: ${{ secrets.HUB_USERNAME }}
+          destination-password: ${{ secrets.HUB_TOKEN }}
+          tags: ${{ inputs.ruff-tags }}
+
+  push-ruff-quay:
+    name: Deploy ruff to Quay.io
+    needs: assemble-ruff
+    runs-on: ubuntu-slim
+    permissions:
+      packages: read
+    steps:
+      - name: Resolve Quay namespace
+        id: namespace
+        env:
+          QUAY_NAMESPACE: ${{ secrets.QUAY_USERNAME }}
+        run: echo "value=${QUAY_NAMESPACE%%+*}" >> "$GITHUB_OUTPUT"
+
+      - uses: its-me/action.image.mirror@v1
+        with:
+          source: ghcr.io/its-me/${{ env.REPOSITORY }}
+          source-username: ${{ github.actor }}
+          source-password: ${{ secrets.GITHUB_TOKEN }}
+          destination: quay.io/${{ steps.namespace.outputs.value }}/${{ env.REPOSITORY }}
+          destination-username: ${{ secrets.QUAY_USERNAME }}
+          destination-password: ${{ secrets.QUAY_TOKEN }}
+          tags: ${{ inputs.ruff-tags }}
