@@ -77,9 +77,11 @@ jobs:
   image:
     name: ${{ matrix.source }}
     needs: resolve
+    # actions: read lets image.yaml's assemble jobs look up digest artifacts.
     permissions:
       contents: read
       packages: write
+      actions: read
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.resolve.outputs.matrix) }}
