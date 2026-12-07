@@ -195,15 +195,28 @@ jobs:
           PREFIX: base-digest-${{ inputs.source }}
         run: |
           set -euo pipefail
+          # The artifacts API occasionally answers with a transient 5xx, so
+          # every call is retried with a growing delay before giving up.
+          retry() {
+            local n
+            for n in 1 2 3 4 5; do
+              "$@" && return 0
+              echo "::warning::attempt $n failed: ${*:1:2}" >&2
+              sleep $((n * 10))
+            done
+            return 1
+          }
+          # Each attempt rewrites the file, so a failed one leaves no partial bytes.
+          fetch() { gh api "$1" > /tmp/digest.zip; }
           mkdir -p /tmp/digests
           for platform in $(jq -r '.include[].platform' <<<"$MATRIX"); do
             name="$PREFIX-${platform//\//-}"
-            id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$name" --jq '.artifacts[0].id // empty')
+            id=$(retry gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$name" --jq '.artifacts[0].id // empty')
             if [ -z "$id" ]; then
               echo "::error::digest artifact $name not found" >&2
               exit 1
             fi
-            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > /tmp/digest.zip
+            retry fetch "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip"
             unzip -oq /tmp/digest.zip -d /tmp/digests
           done
           rm -f /tmp/digest.zip
@@ -351,15 +364,28 @@ jobs:
           PREFIX: uv-digest-${{ inputs.source }}
         run: |
           set -euo pipefail
+          # The artifacts API occasionally answers with a transient 5xx, so
+          # every call is retried with a growing delay before giving up.
+          retry() {
+            local n
+            for n in 1 2 3 4 5; do
+              "$@" && return 0
+              echo "::warning::attempt $n failed: ${*:1:2}" >&2
+              sleep $((n * 10))
+            done
+            return 1
+          }
+          # Each attempt rewrites the file, so a failed one leaves no partial bytes.
+          fetch() { gh api "$1" > /tmp/digest.zip; }
           mkdir -p /tmp/digests
           for platform in $(jq -r '.include[].platform' <<<"$MATRIX"); do
             name="$PREFIX-${platform//\//-}"
-            id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$name" --jq '.artifacts[0].id // empty')
+            id=$(retry gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$name" --jq '.artifacts[0].id // empty')
             if [ -z "$id" ]; then
               echo "::error::digest artifact $name not found" >&2
               exit 1
             fi
-            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > /tmp/digest.zip
+            retry fetch "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip"
             unzip -oq /tmp/digest.zip -d /tmp/digests
           done
           rm -f /tmp/digest.zip
@@ -507,15 +533,28 @@ jobs:
           PREFIX: ruff-digest-${{ inputs.source }}
         run: |
           set -euo pipefail
+          # The artifacts API occasionally answers with a transient 5xx, so
+          # every call is retried with a growing delay before giving up.
+          retry() {
+            local n
+            for n in 1 2 3 4 5; do
+              "$@" && return 0
+              echo "::warning::attempt $n failed: ${*:1:2}" >&2
+              sleep $((n * 10))
+            done
+            return 1
+          }
+          # Each attempt rewrites the file, so a failed one leaves no partial bytes.
+          fetch() { gh api "$1" > /tmp/digest.zip; }
           mkdir -p /tmp/digests
           for platform in $(jq -r '.include[].platform' <<<"$MATRIX"); do
             name="$PREFIX-${platform//\//-}"
-            id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$name" --jq '.artifacts[0].id // empty')
+            id=$(retry gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$name" --jq '.artifacts[0].id // empty')
             if [ -z "$id" ]; then
               echo "::error::digest artifact $name not found" >&2
               exit 1
             fi
-            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > /tmp/digest.zip
+            retry fetch "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip"
             unzip -oq /tmp/digest.zip -d /tmp/digests
           done
           rm -f /tmp/digest.zip
