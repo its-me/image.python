@@ -77,7 +77,7 @@ Each image builds whatever Linux platforms Docker Hub currently publishes for it
 
 ## How it's built
 
-- A single workflow (`.github/workflows/build.yaml`) rebuilds and republishes every image: daily at 00:00 UTC, on pushes to `main`, and on manual dispatch
+- A single workflow (`.github/workflows/build.yaml`) rebuilds and republishes every image: daily at 00:00 UTC and on manual dispatch
 - The Python versions and variants are read at run time from the official image's metadata ([docker-library/python `versions.json`](https://github.com/docker-library/python/blob/master/versions.json)), so new releases are picked up and end-of-life ones dropped automatically; `.github/python-matrix.jq` turns that file into the list of images and their tags
 - Each image is built by the reusable `.github/workflows/image.yaml`: per platform, pushed by digest to GHCR, assembled into a multi-arch manifest, then copied to Docker Hub and Quay.io; the Python image first, then the uv and ruff images on top of it
 - The platform matrix is resolved from `python:<version>-<variant>`'s upstream manifest at run time, see [Platforms](#platforms)
