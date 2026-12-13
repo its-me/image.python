@@ -178,7 +178,7 @@ jobs:
   assemble-base:
     name: Assemble python in GHCR
     needs: [resolve-platforms, build-base]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     permissions:
       contents: read
       packages: write
@@ -228,8 +228,6 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - uses: docker/setup-buildx-action@v4
 
       - name: Create manifest
         env:
@@ -347,7 +345,7 @@ jobs:
   assemble-uv:
     name: Assemble uv in GHCR
     needs: [resolve-platforms, build-uv]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     permissions:
       contents: read
       packages: write
@@ -397,8 +395,6 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - uses: docker/setup-buildx-action@v4
 
       - name: Create manifest
         env:
@@ -516,7 +512,7 @@ jobs:
   assemble-ruff:
     name: Assemble ruff in GHCR
     needs: [resolve-platforms, build-ruff]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     permissions:
       contents: read
       packages: write
@@ -566,8 +562,6 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - uses: docker/setup-buildx-action@v4
 
       - name: Create manifest
         env:
