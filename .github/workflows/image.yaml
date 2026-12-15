@@ -142,15 +142,28 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push by digest
+        continue-on-error: true
         id: build
         uses: docker/build-push-action@v7
-        with:
+        with: &build-base-build
           context: .
           platforms: ${{ matrix.platform }}
           build-args: |
             PYTHON_TAG=${{ inputs.source }}
             VERSION=${{ inputs.version }}
           outputs: type=image,name=ghcr.io/its-me/${{ env.REPOSITORY }},push-by-digest=true,name-canonical=true,push=true
+
+      # A transient registry error (e.g. a GHCR auth timeout while resolving
+      # the base image) fails a build; retry it once after a short pause.
+      - name: Wait before retrying build and push by digest
+        if: steps.build.outcome == 'failure'
+        run: sleep 30
+
+      - name: Build and push by digest (retry)
+        id: build-retry
+        if: steps.build.outcome == 'failure'
+        uses: docker/build-push-action@v7
+        with: *build-base-build
 
       - name: Prepare
         env:
@@ -163,7 +176,7 @@ jobs:
           mkdir -p /tmp/digests
           touch "/tmp/digests/${DIGEST#sha256:}"
         env:
-          DIGEST: ${{ steps.build.outputs.digest }}
+          DIGEST: ${{ steps.build.outputs.digest || steps.build-retry.outputs.digest }}
 
       # Every image of the calling run shares one artifact namespace, so the
       # names carry the source tag to keep the images' digests apart.
@@ -263,9 +276,10 @@ jobs:
       # 3.14.10-slim-trixie), so the uv image builds on exactly the python
       # image assembled above.
       - name: Build and push by digest
+        continue-on-error: true
         id: build
         uses: docker/build-push-action@v7
-        with:
+        with: &build-uv-build
           context: .
           file: Dockerfile.uv
           platforms: ${{ matrix.platform }}
@@ -274,6 +288,18 @@ jobs:
             VERSION=${{ inputs.version }}
             UV_VERSION=${{ inputs.uv-version }}
           outputs: type=image,name=ghcr.io/its-me/${{ env.REPOSITORY }},push-by-digest=true,name-canonical=true,push=true
+
+      # A transient registry error (e.g. a GHCR auth timeout while resolving
+      # the base image) fails a build; retry it once after a short pause.
+      - name: Wait before retrying build and push by digest
+        if: steps.build.outcome == 'failure'
+        run: sleep 30
+
+      - name: Build and push by digest (retry)
+        id: build-retry
+        if: steps.build.outcome == 'failure'
+        uses: docker/build-push-action@v7
+        with: *build-uv-build
 
       - name: Prepare
         env:
@@ -286,7 +312,7 @@ jobs:
           mkdir -p /tmp/digests
           touch "/tmp/digests/${DIGEST#sha256:}"
         env:
-          DIGEST: ${{ steps.build.outputs.digest }}
+          DIGEST: ${{ steps.build.outputs.digest || steps.build-retry.outputs.digest }}
 
       - name: Upload digest
         uses: actions/upload-artifact@v7
@@ -384,9 +410,10 @@ jobs:
       # 3.14.10-slim-trixie), so the ruff image builds on exactly the python
       # image assembled above.
       - name: Build and push by digest
+        continue-on-error: true
         id: build
         uses: docker/build-push-action@v7
-        with:
+        with: &build-ruff-build
           context: .
           file: Dockerfile.ruff
           platforms: ${{ matrix.platform }}
@@ -395,6 +422,18 @@ jobs:
             VERSION=${{ inputs.version }}
             RUFF_VERSION=${{ inputs.ruff-version }}
           outputs: type=image,name=ghcr.io/its-me/${{ env.REPOSITORY }},push-by-digest=true,name-canonical=true,push=true
+
+      # A transient registry error (e.g. a GHCR auth timeout while resolving
+      # the base image) fails a build; retry it once after a short pause.
+      - name: Wait before retrying build and push by digest
+        if: steps.build.outcome == 'failure'
+        run: sleep 30
+
+      - name: Build and push by digest (retry)
+        id: build-retry
+        if: steps.build.outcome == 'failure'
+        uses: docker/build-push-action@v7
+        with: *build-ruff-build
 
       - name: Prepare
         env:
@@ -407,7 +446,7 @@ jobs:
           mkdir -p /tmp/digests
           touch "/tmp/digests/${DIGEST#sha256:}"
         env:
-          DIGEST: ${{ steps.build.outputs.digest }}
+          DIGEST: ${{ steps.build.outputs.digest || steps.build-retry.outputs.digest }}
 
       - name: Upload digest
         uses: actions/upload-artifact@v7
