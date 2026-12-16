@@ -222,6 +222,9 @@ jobs:
           qemu: ${{ matrix.qemu }}
           prefix: uv-digest-${{ inputs.source }}
           file: Dockerfile.uv
+          # Authenticates the release download; a build secret never ends up
+          # in the image.
+          secrets: github_token=${{ secrets.GITHUB_TOKEN }}
           build-args: |
             BASE_TAG=${{ inputs.source }}
             VERSION=${{ inputs.version }}
@@ -308,6 +311,9 @@ jobs:
           qemu: ${{ matrix.qemu }}
           prefix: ruff-digest-${{ inputs.source }}
           file: Dockerfile.ruff
+          # Authenticates the release download; a build secret never ends up
+          # in the image.
+          secrets: github_token=${{ secrets.GITHUB_TOKEN }}
           build-args: |
             BASE_TAG=${{ inputs.source }}
             VERSION=${{ inputs.version }}

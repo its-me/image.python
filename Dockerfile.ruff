@@ -20,7 +20,9 @@ LABEL org.opencontainers.image.base.name="ghcr.io/its-me/python:${BASE_TAG}"
 # and linux/s390x for musl, which ruff doesn't publish). The download uses the
 # image's own Python, so no curl has to be installed and removed again, and the
 # archive is verified against the .sha256 file published next to it.
-RUN <<'EOF'
+# Downloads are retried, and authenticated when a "github_token" build secret
+# is passed (it never ends up in the image).
+RUN --mount=type=secret,id=github_token <<'EOF'
 set -eu
 if [ -f /etc/alpine-release ]; then libc=musl; else libc=gnu; fi
 case "${TARGETARCH}-${TARGETVARIANT}-${libc}" in
@@ -46,12 +48,36 @@ if [ "$asset" = riscv64gc-unknown-linux-gnu ] && [ ! -e /usr/lib/riscv64-linux-g
     rm -rf /var/lib/apt/lists/*
 fi
 python3 - "$RUFF_VERSION" "$asset" <<'PY'
-import hashlib, io, sys, tarfile, urllib.request
+import hashlib, io, os, sys, tarfile, time, urllib.error, urllib.request
+
+# GitHub intermittently answers release downloads from shared CI runners with
+# 403/429/5xx, sometimes for longer than a minute, so each download is retried
+# with growing pauses. When the build passes a GitHub token as the
+# "github_token" secret it is sent to github.com only: an unredirected header
+# isn't forwarded to the signed storage URL GitHub redirects to.
+token_file = "/run/secrets/github_token"
+token = open(token_file).read().strip() if os.path.exists(token_file) else ""
+
+def fetch(url):
+    delays = [10, 20, 40, 60]
+    for attempt in range(len(delays) + 1):
+        request = urllib.request.Request(url)
+        if token:
+            request.add_unredirected_header("Authorization", f"Bearer {token}")
+        try:
+            with urllib.request.urlopen(request, timeout=120) as response:
+                return response.read()
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+            code = getattr(error, "code", None)
+            if (code is not None and code != 403 and code != 429 and code < 500) or attempt == len(delays):
+                raise
+            print(f"download of {url} failed ({error}), retrying in {delays[attempt]}s", file=sys.stderr)
+            time.sleep(delays[attempt])
 
 version, asset = sys.argv[1:]
 base = f"https://github.com/astral-sh/ruff/releases/download/{version}/ruff-{asset}.tar.gz"
-data = urllib.request.urlopen(base).read()
-expected = urllib.request.urlopen(base + ".sha256").read().split()[0].decode()
+data = fetch(base)
+expected = fetch(base + ".sha256").split()[0].decode()
 actual = hashlib.sha256(data).hexdigest()
 if actual != expected:
     sys.exit(f"checksum mismatch for ruff-{asset}.tar.gz: expected {expected}, got {actual}")

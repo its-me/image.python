@@ -40,6 +40,29 @@ jobs:
             echo "::error::no Python versions resolved from versions.json" >&2
             exit 1
           fi
+          # versions.json is updated hours before the official images are
+          # pushed to Docker Hub, so a version whose tag isn't published yet
+          # is skipped here and built by a later run. Any other lookup error
+          # still fails the run.
+          missing=()
+          for source in $(jq -r '.include[].source' <<<"$matrix"); do
+            if ! out=$(docker buildx imagetools inspect "python:$source" 2>&1 >/dev/null); then
+              if grep -q 'not found' <<<"$out"; then
+                echo "::warning::python:$source isn't published on Docker Hub yet, skipping it in this run"
+                missing+=("$source")
+              else
+                echo "::error::failed to look up python:$source: $out" >&2
+                exit 1
+              fi
+            fi
+          done
+          if [ ${#missing[@]} -gt 0 ]; then
+            matrix=$(jq -c --args '.include |= map(select(.source as $s | $ARGS.positional | index($s) | not))' "${missing[@]}" <<<"$matrix")
+          fi
+          if [ "$(jq '.include | length' <<<"$matrix")" -eq 0 ]; then
+            echo "::error::none of the resolved Python versions is published on Docker Hub yet" >&2
+            exit 1
+          fi
           jq -r '.include[] | "\(.source): \(.tags)"' <<<"$matrix"
           echo "value=$matrix" >> "$GITHUB_OUTPUT"
 
