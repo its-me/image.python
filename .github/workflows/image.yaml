@@ -93,9 +93,22 @@ jobs:
             *) echo "::error::unknown libc: $LIBC" >&2; exit 1 ;;
           esac
 
-          available=$(docker buildx imagetools inspect "python:${SOURCE}" --raw \
-            | jq -c '[.manifests[].platform | select(.os == "linux")
-                | {arch: .architecture, variant: (.variant // (if .architecture == "arm64" then "v8" else null end))}]')
+          # Docker Hub's token and registry endpoints intermittently answer with a
+          # 5xx or drop the connection, so the lookup is retried with growing pauses.
+          retry() {
+            local n
+            for n in 1 2 3 4; do
+              "$@" && return 0
+              [ "$n" -lt 4 ] || break
+              echo "::warning::attempt $n failed, retrying in $((n * 15))s" >&2
+              sleep $((n * 15))
+            done
+            return 1
+          }
+          manifest=$(retry docker buildx imagetools inspect "python:${SOURCE}" --raw) \
+            || { echo "::error::failed to look up python:${SOURCE}" >&2; exit 1; }
+          available=$(jq -c '[.manifests[].platform | select(.os == "linux")
+                | {arch: .architecture, variant: (.variant // (if .architecture == "arm64" then "v8" else null end))}]' <<<"$manifest")
 
           base=$(jq -nc --argjson known "$known" --argjson avail "$available" \
             '{include: [$known[] | select(. as $k | $avail | any(.arch == $k.arch and .variant == $k.variant)) | {platform, runner, qemu}]}')
